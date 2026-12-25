@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, Search, SlidersHorizontal } from 'lucide-react'
+import { Search, SlidersHorizontal } from 'lucide-react'
 import { categories, dateLabel, dayKey, priorities, statuses, statusGroup, studentById, type Ticket } from './data'
-import { Badge, Empty, IconButton, PageHead, RowLink } from './ui'
-import { ticketUrl, useWorkspace } from './workspace'
+import { Badge, Empty, PageHead, Pagination, RowLink } from './ui'
+import { ticketUrl, useWorkspace, visibleTickets } from './workspace'
 
 type Column = { label: string; cell: (ticket: Ticket) => ReactNode; wide?: boolean }
 const id: Column = { label: 'Complaint', cell: ticket => <a className="data-link" href={ticketUrl(ticket.id)}>{ticket.id}</a> }
@@ -34,7 +34,8 @@ const pageSize = 8
 
 export function Complaints({ preset }: { preset: string }) {
   const { data, session } = useWorkspace()
-  const admin = session.role === 'staff'
+  const admin = session.role !== 'student'
+  const teacher = session.role === 'teacher'
   const [query, setQuery] = useState('')
   const [statusFilter, setStatus] = useState(preset || '')
   const [category, setCategory] = useState('')
@@ -45,25 +46,24 @@ export function Complaints({ preset }: { preset: string }) {
   const [dateFilters, setDateFilters] = useState(false)
   const [page, setPage] = useState(1)
   const q = query.trim().toLowerCase()
-  const results = data.tickets.filter(ticket => {
+  const results = visibleTickets(data, session).filter(ticket => {
     const matchesQuery = [ticket.id, ticket.pc, ticket.issue, ticket.category, ticket.description, studentById(ticket.student).name, ticket.assigned]
       .some(value => value.toLowerCase().includes(q))
     const day = dayKey(ticket.created)
-    return (admin || session.student === ticket.student) && matchesQuery
+    return matchesQuery
       && (!statusFilter || ticket.status === statusFilter || statusGroup(ticket.status) === statusFilter)
       && (!category || category === ticket.category) && (!priority || priority === ticket.priority)
       && (!from || day >= from) && (!to || day <= to)
   }).sort((a, b) => sort === 'oldest' ? a.created.localeCompare(b.created)
     : sort === 'priority' ? priorities.indexOf(b.priority) - priorities.indexOf(a.priority) || b.created.localeCompare(a.created)
       : b.created.localeCompare(a.created))
-  const pageCount = Math.max(1, Math.ceil(results.length / pageSize))
-  const current = Math.min(page, pageCount)
-  const title = admin ? ({ Pending: 'Pending issues', 'In Progress': 'In progress', Resolved: 'Resolved complaints' }[preset] ?? 'All complaints') : 'My complaints'
+  const current = Math.min(page, Math.max(1, Math.ceil(results.length / pageSize)))
+  const title = admin ? ({ Pending: 'Pending issues', 'In Progress': 'In progress', Resolved: 'Resolved complaints' }[preset] ?? (teacher ? 'All complaints' : 'Assigned to me')) : 'My complaints'
   const reset = () => { setQuery(''); setStatus(preset); setCategory(''); setPriority(''); setSort('newest'); setFrom(''); setTo(''); setPage(1) }
   function change(set: (value: string) => void, value: string) { set(value); setPage(1) }
 
   return <>
-    <PageHead title={title} description={admin ? 'Review and manage reports from across your computer labs.' : 'Find your reports and follow each repair from start to finish.'}
+    <PageHead title={title} description={teacher ? 'Review and manage reports from across your computer labs.' : admin ? 'Issues assigned to you, from first report to final repair.' : 'Find your reports and follow each repair from start to finish.'}
       actions={!admin && <a className="button primary" href="#/report">Report an issue</a>} />
     <section className="panel">
       <div className="filter-bar">
@@ -83,9 +83,7 @@ export function Complaints({ preset }: { preset: string }) {
       </div>}
       <TicketTable tickets={results.slice((current - 1) * pageSize, current * pageSize)} variant={admin ? 'staff' : 'student'}
         empty={<Empty title="No matching complaints" description="Try another search or clear your filters." action={<button className="button outline" onClick={reset}>Reset filters</button>} />} />
-      <div className="pagination"><span>{results.length ? `${(current - 1) * pageSize + 1}–${Math.min(current * pageSize, results.length)} of ${results.length} complaints` : '0 complaints'}</span>
-        {pageCount > 1 && <div><IconButton icon={ChevronLeft} label="Previous page" onClick={() => setPage(Math.max(1, current - 1))} /><span>Page {current} of {pageCount}</span><IconButton icon={ChevronRight} label="Next page" onClick={() => setPage(Math.min(pageCount, current + 1))} /></div>}
-      </div>
+      <Pagination page={current} size={pageSize} total={results.length} noun="complaint" change={setPage} />
     </section>
   </>
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { CheckCircle2, ChevronRight, CircleAlert, Inbox, X, type LucideIcon } from 'lucide-react'
+import { CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, Inbox, X, type LucideIcon } from 'lucide-react'
 import { initials } from './data'
 
 export function Brand() {
@@ -14,7 +14,7 @@ export function Badge({ value }: { value: string }) {
   const color = ({
     Submitted: 'amber', Acknowledged: 'amber', Pending: 'amber', Assigned: 'purple', 'In Progress': 'blue',
     Resolved: 'green', Working: 'green', Available: 'green', 'In use': 'blue', Unavailable: 'red',
-    'Under Maintenance': 'amber', Faulty: 'red', Low: 'gray', Medium: 'blue', High: 'amber', Urgent: 'red',
+    'Under Maintenance': 'amber', 'Not working': 'red', Low: 'gray', Medium: 'blue', High: 'amber', Urgent: 'red',
   } as Record<string, string>)[value] || 'gray'
   return <span className={`badge ${color}`}><i />{value}</span>
 }
@@ -53,6 +53,13 @@ export function Toast({ message, error, close }: { message: string; error: boole
   const Icon = error ? CircleAlert : CheckCircle2
   return <div className={`toast ${error ? 'toast-error' : ''}`} role={error ? 'alert' : 'status'}>
     <Icon size={21} /><span>{message}</span><IconButton icon={X} label="Dismiss message" onClick={close} />
+  </div>
+}
+
+export function Pagination({ page, size, total, noun, change }: { page: number; size: number; total: number; noun: string; change: (page: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / size))
+  return <div className="pagination"><span>{total ? `${(page - 1) * size + 1}–${Math.min(page * size, total)} of ${total} ${noun}s` : `0 ${noun}s`}</span>
+    {pages > 1 && <div><IconButton icon={ChevronLeft} label="Previous page" onClick={() => change(Math.max(1, page - 1))} /><span>Page {page} of {pages}</span><IconButton icon={ChevronRight} label="Next page" onClick={() => change(Math.min(pages, page + 1))} /></div>}
   </div>
 }
 

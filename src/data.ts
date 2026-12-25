@@ -1,6 +1,6 @@
-export const statuses = ['Submitted', 'Acknowledged', 'Assigned', 'In Progress', 'Resolved'] as const
+export const statuses = ['Submitted', 'Assigned', 'Acknowledged', 'In Progress', 'Resolved'] as const
 export const priorities = ['Low', 'Medium', 'High', 'Urgent'] as const
-export const conditions = ['Working', 'Under Maintenance', 'Faulty'] as const
+export const conditions = ['Working', 'Under Maintenance', 'Not working'] as const
 export const issueOptions = {
   Hardware: ['Computer not starting', 'Monitor issue', 'System hanging', 'Other'],
   Software: ['Software issue', 'System hanging', 'Other'],
@@ -12,9 +12,13 @@ export type Status = typeof statuses[number]
 export type Priority = typeof priorities[number]
 export type Condition = typeof conditions[number]
 export type Category = keyof typeof issueOptions
-export type Role = 'student' | 'staff'
-export type Session = { role: Role; student: string }
-export type StatusEvent = { status: Status; at: string; by: string }
+export type Role = 'student' | 'staff' | 'teacher'
+/** `student` is a USN and `assistant` a staff name; each is empty for the other roles. */
+export type Session = { role: Role; student: string; assistant: string }
+/** `to` names the assistant on an assignment. `during` is the status a reassignment left unchanged. */
+export type StatusEvent = { status: Status; at: string; by: string; to?: string; during?: Status }
+/** Staff changes that are not status updates. Students never see these. */
+export type LogEntry = { kind: 'priority' | 'note' | 'computer'; at: string; by: string; title: string; pc: string; ticket?: string }
 export type Ticket = {
   id: string
   student: string
@@ -42,33 +46,38 @@ export type Computer = {
 export type DemoData = {
   tickets: Ticket[]
   computers: Computer[]
-  settings: { admin: string; lab: string; theme: 'light' | 'dark'; notifications: boolean }
+  log: LogEntry[]
+  settings: { teacher: string; lab: string; theme: 'light' | 'dark'; notifications: boolean }
   read: string[]
 }
 
 export const categories = Object.keys(issueOptions) as Category[]
 export const institution = 'RV College of Engineering'
-export const assistantEmail = 'lab.assistant@rvce.demo'
-const labs = ['AIML Lab 1', 'AIML Lab 2', 'CSE Lab 1']
-const previousLabs: Record<string, string> = {
-  'Lab 01 · Programming': labs[0],
-  'Lab 02 · Systems': labs[1],
-  'Lab 03 · Networking': labs[2],
-  'CS Lab 1': labs[2],
-}
+export const teacherEmail = 'teacher@rvce.demo'
+export const demoPasswords: Record<Role, string> = { student: 'student-demo', staff: 'assistant-demo', teacher: 'teacher-demo' }
+export const labs = ['AIML Lab 1', 'AIML Lab 2', 'CSE Lab 1']
+export const seatsPerSide = 25
+export const seatsPerRow = 5
+const emailFor = (name: string) => `${name.toLowerCase().replace(' ', '.')}@rvce.demo`
 export const students = [
   'Aarav Sharma', 'Diya Patel', 'Ishaan Rao', 'Ananya Mehta', 'Kabir Verma', 'Meera Nair',
   'Riya Singh', 'Arjun Das', 'Sana Khan', 'Vihaan Iyer', 'Tara Joshi', 'Neel Gupta',
-].map((name, i) => ({ name, id: `1RV25CI${187 + i}`, email: `${name.toLowerCase().replace(' ', '.')}@rvce.demo` }))
-const previousStudentIds = new Map(students.map((student, i) => [`STU-26${String(41 + i).padStart(3, '0')}`, student.id]))
-export const currentStudentId = (id: string) => previousStudentIds.get(id) ?? id
+].map((name, i) => ({ name, id: `1RV25CI${187 + i}`, email: emailFor(name) }))
 export const staff = ['Nisha Patel', 'Rahul Menon', 'Priya Desai']
+export const assistants = staff.map((name, i) => ({ name, email: emailFor(name), lab: labs[i] }))
+export const autoAssigner = 'Auto-assign'
 export const studentById = (id: string) => students.find(student => student.id === id) ?? students[0]
 export const time = () => new Date().toISOString()
-const india = { timeZone: 'Asia/Kolkata' }
-export const dateLabel = (date: string, year = false) => new Intl.DateTimeFormat('en-IN', { ...india, day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) }).format(new Date(date))
-export const dateTime = (date: string) => new Intl.DateTimeFormat('en-IN', { ...india, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(date))
-export const dayKey = (date: string) => new Intl.DateTimeFormat('en-CA', { ...india, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(date))
+/** Formatters are slow to create and are used for every row, so each one is made once and shared. */
+const formatter = (locale: string, options: Intl.DateTimeFormatOptions) => {
+  const format = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Kolkata', ...options })
+  return (date: string) => format.format(new Date(date))
+}
+const shortDate = formatter('en-IN', { day: 'numeric', month: 'short' })
+const fullDate = formatter('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+export const dateLabel = (date: string, year = false) => (year ? fullDate : shortDate)(date)
+export const dateTime = formatter('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+export const dayKey = formatter('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' })
 export const statusGroup = (status: Status) => status === 'In Progress' ? 'In Progress' : status === 'Resolved' ? 'Resolved' : 'Pending'
 export const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase()
 export const ticketCounts = (tickets: Ticket[]) => ({
@@ -77,7 +86,51 @@ export const ticketCounts = (tickets: Ticket[]) => ({
   active: tickets.filter(ticket => ticket.status === 'In Progress').length,
   resolved: tickets.filter(ticket => ticket.status === 'Resolved').length,
 })
+export const isOpen = (ticket: Ticket) => ticket.status !== 'Resolved'
+
+/** Picks the assistant with the fewest open issues. The lab's own assistant wins a tie. */
+export function autoAssign(tickets: Ticket[], lab: string) {
+  const load = (name: string) => tickets.filter(ticket => ticket.assigned === name && isOpen(ticket)).length
+  return [...assistants].sort((a, b) => load(a.name) - load(b.name) || Number(b.lab === lab) - Number(a.lab === lab))[0].name
+}
+
+/** An open complaint decides the live condition. Without one, the condition staff last recorded applies. */
+export function conditionOf(pc: Computer, tickets: Ticket[]): Condition {
+  const open = tickets.filter(ticket => ticket.pc === pc.id && isOpen(ticket))
+  if (!open.length) return pc.condition
+  return open.some(ticket => ticket.status === 'In Progress') ? 'Under Maintenance' : 'Not working'
+}
+/** The condition a system was in at an earlier moment, rebuilt from its complaint history. */
+export function conditionAt(pc: Computer, tickets: Ticket[], at: number): Condition {
+  return conditionOf(pc, tickets.filter(ticket => ticket.pc === pc.id && Date.parse(ticket.created) <= at).map(ticket => {
+    const event = ticket.events.findLast(item => Date.parse(item.at) <= at)
+    return { ...ticket, status: event?.during ?? event?.status ?? 'Submitted' }
+  }))
+}
+
+type TicketChange = Partial<Pick<Ticket, 'status' | 'assigned' | 'priority' | 'resolution'>>
+/** Applies a staff change to a complaint, with its history, log entries and effect on the computer. */
+export function changeTicket(data: DemoData, ticket: Ticket, change: TicketChange, by: string): DemoData {
+  const at = time()
+  const next = { ...ticket, ...change }
+  const events = [...ticket.events]
+  const reassigned = next.assigned !== ticket.assigned
+  if (reassigned) events.push({ status: 'Assigned', at, by, to: next.assigned, during: next.status })
+  if (next.status !== ticket.status && !(reassigned && next.status === 'Assigned')) {
+    events.push({ status: next.status, at, by, ...(next.status === 'Assigned' ? { to: next.assigned } : {}) })
+  }
+  const tickets = data.tickets.map(item => item.id === ticket.id ? { ...next, events } : item)
+  // Fixing the last open issue on a workstation puts it back in service.
+  const repaired = next.status === 'Resolved' && isOpen(ticket) && !tickets.some(item => item.pc === ticket.pc && isOpen(item))
+  return {
+    ...data, tickets,
+    computers: repaired ? data.computers.map(pc => pc.id === ticket.pc ? { ...pc, condition: 'Working' } : pc) : data.computers,
+    log: next.priority === ticket.priority ? data.log
+      : [...data.log, { kind: 'priority', at, by, title: `Priority changed to ${next.priority}`, pc: ticket.pc, ticket: ticket.id }],
+  }
+}
 export const eventKey = (id: string, index: number, at: string) => `${id}-${index}-${at}`
+export const readKey = (viewer: string, key: string) => `${viewer}|${key}`
 
 const examples: [Category, string, string, string][] = [
   ['Peripheral', 'Keyboard not working', 'Several keys stop responding during the programming practical, even after reconnecting the keyboard.', 'Replaced the wired keyboard and verified every key.'],
@@ -91,7 +144,7 @@ const examples: [Category, string, string, string][] = [
   ['Other', 'Other', 'The workstation ID label is peeling off and is difficult to read from the seat.', 'Replaced and checked the workstation ID label.'],
 ]
 const sampleCases = [
-  [0, 7, 0, 0, 2, 0], [0, 3, 1, 3, 2, 1], [5, 1, 4, 1, 3, 2], [0, 7, 2, 4, 1, 4],
+  [0, 7, 0, 1, 2, 0], [0, 3, 1, 3, 2, 1], [5, 1, 4, 1, 3, 2], [0, 7, 2, 4, 1, 4],
   [2, 12, 3, 3, 2, 5], [4, 4, 5, 2, 3, 6], [0, 2, 3, 4, 1, 8], [3, 8, 6, 4, 0, 10],
   [0, 1, 4, 1, 2, 11], [0, 9, 8, 4, 0, 13], [7, 3, 1, 4, 1, 17], [9, 13, 7, 4, 2, 24],
   [1, 10, 0, 4, 1, 29], [8, 3, 1, 4, 2, 35], [6, 11, 2, 4, 2, 41], [0, 2, 6, 4, 1, 47],
@@ -105,40 +158,54 @@ export function seed(): DemoData {
   anchor.setHours(9, 15, 0, 0)
   if (anchor.getTime() >= Date.now()) anchor.setDate(anchor.getDate() - 1)
   const when = (days: number, hours = 0) => new Date(anchor.getTime() - days * 86400000 + hours * 3600000).toISOString()
-  const computers: Computer[] = Array.from({ length: 18 }, (_, i) => ({
-    id: `LAB-PC-${String(i + 1).padStart(2, '0')}`,
-    name: ['Dell OptiPlex 7010', 'HP ProDesk 400 G7', 'Lenovo ThinkCentre M70s'][Math.floor(i / 6)],
-    lab: labs[Math.floor(i / 6)],
-    seat: `Row ${['A', 'B', 'C'][Math.floor(i / 6)]} · Seat ${i % 6 + 1}`,
-    condition: [1, 4].includes(i + 1) ? 'Faulty' : [3, 12].includes(i + 1) ? 'Under Maintenance' : 'Working',
-    service: [
-      { at: when(10 + i), text: 'Ran hardware diagnostics and installed routine system updates.' },
-      { at: when(62 + i), text: i % 2 ? 'Cleaned peripherals and checked USB connections.' : 'Cleaned vents and verified network connectivity.' },
-    ],
-  }))
+  const seats = seatsPerSide * 2
+  const computers: Computer[] = Array.from({ length: labs.length * seats }, (_, i) => {
+    const lab = Math.floor(i / seats)
+    const place = i % seats % seatsPerSide
+    return {
+      id: `LAB-PC-${String(i + 1).padStart(3, '0')}`,
+      name: ['Dell OptiPlex 7010', 'HP ProDesk 400 G7', 'Lenovo ThinkCentre M70s'][lab],
+      lab: labs[lab],
+      seat: `${i % seats < seatsPerSide ? 'Left' : 'Right'} side · Row ${Math.floor(place / seatsPerRow) + 1} · Seat ${place % seatsPerRow + 1}`,
+      condition: [22, 88, 131].includes(i + 1) ? 'Not working' : [41, 119].includes(i + 1) ? 'Under Maintenance' : 'Working',
+      service: [
+        { at: when(10 + i % 18), text: 'Ran hardware diagnostics and installed routine system updates.' },
+        { at: when(62 + i % 18), text: i % 2 ? 'Cleaned peripherals and checked USB connections.' : 'Cleaned vents and verified network connectivity.' },
+      ],
+    }
+  })
+  // The sample cases number six workstations per lab. Spread them across the 50 seats.
+  const samplePc = (pc: number) => computers[Math.floor((pc - 1) / 6) * seats + [2, 8, 16, 27, 35, 44][(pc - 1) % 6]].id
   const tickets: Ticket[] = sampleCases.map(([studentIndex, pc, example, stage, priority, days], i) => {
     const [category, issue, description, resolution] = examples[example]
     const student = students[studentIndex]
-    const assigned = stage >= 2 ? staff[i % staff.length] : ''
+    const assigned = staff[i % staff.length]
     return {
-      id: `FT-${1026 - i}`, student: student.id, pc: computers[pc - 1].id, category, issue, description,
+      id: `FT-${1026 - i}`, student: student.id, pc: samplePc(pc), category, issue, description,
       priority: priorities[priority], status: statuses[stage], assigned, created: when(days),
       events: statuses.slice(0, stage + 1).map((status, step) => ({
-        status, at: when(days, step * (1 + i % 4)), by: step === 0 ? student.name : assigned || staff[0],
+        status, at: when(days, Math.max(0, step - 1) * (1 + i % 4)), by: [student.name, autoAssigner][step] ?? assigned,
+        ...(status === 'Assigned' ? { to: assigned } : {}),
       })),
       notes: [], resolution: stage === 4 ? resolution : '',
     }
   })
-  const read = students.flatMap(student => tickets.filter(ticket => ticket.student === student.id)
+  const readBy = (viewer: string, seen: Ticket[], unread: number) => seen
     .flatMap(ticket => ticket.events.map((event, index) => ({ at: event.at, key: eventKey(ticket.id, index, event.at) })))
-    .sort((a, b) => b.at.localeCompare(a.at)).slice(3).map(event => event.key))
-  return { tickets, computers, settings: { admin: staff[0], lab: institution, theme: 'light', notifications: true }, read }
+    .sort((a, b) => b.at.localeCompare(a.at)).slice(unread).map(event => readKey(viewer, event.key))
+  const read = [
+    ...students.flatMap(student => readBy(student.id, tickets.filter(ticket => ticket.student === student.id), 3)),
+    ...staff.flatMap(name => readBy(name, tickets.filter(ticket => ticket.assigned === name), 2)),
+    ...readBy('teacher', tickets, 4),
+  ]
+  return { tickets, computers, log: [], settings: { teacher: 'Dr. Kavita Rao', lab: institution, theme: 'light', notifications: true }, read }
 }
 
-export const storeKey = 'fixtrack-demo-v1'
-export function load<T>(key: string, fallback: () => T): T {
+// v2: 50 seats per lab and separate teacher and assistant accounts. Older saved demos are not compatible.
+export const storeKey = 'fixtrack-demo-v2'
+export function load<T>(key: string, fallback: () => T, storage: 'localStorage' | 'sessionStorage' = 'localStorage'): T {
   try {
-    const value = localStorage.getItem(key)
+    const value = window[storage].getItem(key)
     if (value) return JSON.parse(value) as T
   } catch {
     // The workspace can still open if storage is unavailable.
@@ -146,12 +213,4 @@ export function load<T>(key: string, fallback: () => T): T {
   return fallback()
 }
 
-export function loadDemo(): DemoData {
-  const data = load(storeKey, seed)
-  return {
-    ...data,
-    tickets: data.tickets.map(ticket => ({ ...ticket, student: currentStudentId(ticket.student) })),
-    computers: data.computers.map(pc => ({ ...pc, lab: previousLabs[pc.lab] ?? pc.lab })),
-    settings: { ...data.settings, lab: data.settings.lab === 'Northfield College' ? institution : data.settings.lab },
-  }
-}
+export const loadDemo = () => load(storeKey, seed)

@@ -2,7 +2,7 @@ import jsQR from 'jsqr'
 import qrcode from 'qrcode-generator'
 import type { Computer } from './data'
 
-export const demoLabelIds = ['LAB-PC-07', 'LAB-PC-13']
+export const demoLabelIds = ['LAB-PC-053', 'LAB-PC-103']
 export const labelText = (computer: Computer) => `FixTrack\n${computer.lab}\n${computer.id}`
 
 export function workstationQr(computer: Computer) {
